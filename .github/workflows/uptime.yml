@@ -1,0 +1,78 @@
+name: rivah-uptime
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL to check (defaults to the live site)"
+        required: false
+        default: "https://rivah-booking.pages.dev/"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the site
+        id: check
+        env:
+          URL: ${{ github.event.inputs.url || 'https://rivah-booking.pages.dev/' }}
+        run: |
+          set -uo pipefail
+          CODE=$(curl -sS -o /tmp/page.html -w "%{http_code}" --max-time 30 "$URL" || echo 000)
+          echo "HTTP $CODE from $URL"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::site is not answering: HTTP $CODE"
+            exit 1
+          fi
+          if ! grep -qiE 'rivah|ريحها' /tmp/page.html; then
+            echo "::error::page answered 200 but the content looks wrong"
+            exit 1
+          fi
+          echo "site is up"
+
+      - name: Open an issue when the site is down
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          URL: ${{ github.event.inputs.url || 'https://rivah-booking.pages.dev/' }}
+          CODE: ${{ steps.check.outputs.code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create site-down --color B60205 --description "the RIVAH site stopped answering" --force >/dev/null 2>&1 || true
+          OPEN=$(gh issue list --label site-down --state open --json number --jq 'length')
+          if [ "$OPEN" != "0" ]; then
+            echo "an open site-down issue already exists"
+            exit 0
+          fi
+          NOW=$(TZ=Africa/Cairo date '+%Y-%m-%d %H:%M')
+          {
+            echo "فحص الموقع رجع خطأ."
+            echo ""
+            echo "- الموقع: $URL"
+            echo "- كود الرد: $CODE"
+            echo "- وقت الفحص: $NOW (توقيت القاهرة)"
+            echo "- تفاصيل التشغيل: $RUN_URL"
+            echo ""
+            echo "لما الموقع يرجع، اقفل الـ issue ده."
+          } > /tmp/body.md
+          gh issue create --title "الموقع واقع - $NOW" --label site-down --body-file /tmp/body.md
+
+      - name: Close the issue when the site is back
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --label site-down --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "الموقع رجع يرد."
+          done
