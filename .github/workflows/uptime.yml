@@ -1,8 +1,9 @@
 name: rivah-uptime
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
+  # the 15-minute schedule runs in the Cloudflare Worker `rivah-backup` (cron */15),
+  # which calls this repo's API to open/close the site-down issue; this workflow stays
+  # as a manual check button.
   workflow_dispatch:
     inputs:
       url:
